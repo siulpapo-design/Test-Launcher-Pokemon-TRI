@@ -1,0 +1,104 @@
+name: Generar manifest.json del Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión del Release (ej: v1.0.0)"
+        required: true
+        type: string
+      game_dir:
+        description: "Carpeta del juego compilado dentro del repo"
+        required: false
+        default: "GameBuild"
+        type: string
+      base_url:
+        description: "URL base opcional para descargas individuales (recomendado si hay >1000 archivos)"
+        required: false
+        default: ""
+        type: string
+      exclude_all_rxdata:
+        description: "Excluir TODOS los .rxdata (incluyendo Data/*.rxdata)"
+        required: false
+        default: false
+        type: boolean
+      upload_to_release:
+        description: "Subir manifest.json automáticamente al Release de GitHub con ese tag"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  generate-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Resolver parámetros
+        id: params
+        shell: pwsh
+        run: |
+          $version = "${{ github.event.inputs.version }}"
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            $version = "${{ github.ref_name }}"
+          }
+          $gameDir = "${{ github.event.inputs.game_dir }}"
+          if ([string]::IsNullOrWhiteSpace($gameDir)) {
+            $gameDir = "GameBuild"
+          }
+          $baseUrl = "${{ github.event.inputs.base_url }}"
+          if ([string]::IsNullOrWhiteSpace($baseUrl)) {
+            $baseUrl = "https://raw.githubusercontent.com/${{ github.repository }}/$version/$gameDir/"
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "game_dir=$gameDir" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "base_url=$baseUrl" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Verificar carpeta del juego
+        shell: pwsh
+        run: |
+          $dir = "${{ steps.params.outputs.game_dir }}"
+          if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+            Write-Error "No existe la carpeta '$dir'. Sube los archivos compilados del juego a esa ruta o ejecuta manualmente indicando 'game_dir'."
+            exit 1
+          }
+
+      - name: Generar manifest.json (SHA-256)
+        shell: pwsh
+        run: |
+          $argsList = @{
+            GameDir    = "${{ steps.params.outputs.game_dir }}"
+            Version    = "${{ steps.params.outputs.version }}"
+            OutputPath = "./dist/manifest.json"
+            BaseUrl    = "${{ steps.params.outputs.base_url }}"
+          }
+          if ("${{ github.event.inputs.exclude_all_rxdata }}" -eq "true") {
+            $argsList["ExcludeAllRxdata"] = $true
+          }
+          ./tools/generate-manifest.ps1 @argsList
+
+      - name: Guardar manifest.json como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifest-${{ steps.params.outputs.version }}
+          path: dist/manifest.json
+
+      - name: Subir manifest.json al Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.upload_to_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          TAG="${{ steps.params.outputs.version }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/manifest.json --clobber
+          else
+            gh release create "$TAG" dist/manifest.json --title "Release $TAG" --generate-notes
+          fi

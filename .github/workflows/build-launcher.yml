@@ -1,0 +1,42 @@
+name: Compilar Launcher portable (.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "launcher-v*"
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restaurar dependencias
+        run: dotnet restore src/PokemonTRILauncher/PokemonTRILauncher.csproj
+
+      - name: Publicar .exe portable (self-contained single-file)
+        run: >
+          dotnet publish src/PokemonTRILauncher/PokemonTRILauncher.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -o publish/win-x64
+
+      - name: Subir artefacto portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokemonTRILauncher-win-x64
+          path: |
+            publish/win-x64/PokemonTRILauncher.exe
+            publish/win-x64/launcher.config.json

@@ -1,0 +1,45 @@
+{
+  "gameName": "Pokémon TRI",
+  "githubOwner": "TU_USUARIO",
+  "githubRepo": "TU_REPOSITORIO",
+  "manifestAssetName": "manifest.json",
+  "gameDirectory": "Game",
+  "gameExecutable": "Game.exe",
+  "stagingDirectory": "_staging",
+  "stateFileName": "launcher_state.json",
+  "autoCheckOnStartup": true,
+  "allowOfflinePlay": true,
+  "minimizeOnGameLaunch": false,
+  "requestTimeoutSeconds": 30,
+  "downloadTimeoutMinutes": 10,
+  "excludeAllRxdata": false,
+  "excludeRootRxdata": true,
+  "excludedExtensions": [
+    ".sav",
+    ".save",
+    ".bak",
+    ".tmp",
+    ".log"
+  ],
+  "excludedPaths": [
+    "Saves/",
+    "Save/",
+    "Backups/",
+    "Screenshots/",
+    "launcher.config.json",
+    "launcher_state.json",
+    "local_config.json",
+    "user_config.json",
+    "local.cfg",
+    "settings.ini",
+    "mkxp.json"
+  ],
+  "excludedPatterns": [
+    "Save*.rxdata",
+    "Game.rxdata",
+    "*save*.rxdata",
+    "options.rxdata",
+    "*.rxdata.bak"
+  ],
+  "verifyExistingFilesWithSha256": true
+}

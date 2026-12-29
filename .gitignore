@@ -1,0 +1,15 @@
+# Build outputs
+bin/
+obj/
+publish/
+_staging/
+*.user
+*.suo
+
+# Local launcher runtime state
+launcher_state.json
+*.log
+
+# Keep example game folder out of repo if placed locally
+Game/
+dist/
