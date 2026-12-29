@@ -1,7 +1,7 @@
 {
   "gameName": "Pokémon TRI",
-  "githubOwner": "TU_USUARIO",
-  "githubRepo": "TU_REPOSITORIO",
+  "githubOwner": "siulpapo-design",
+  "githubRepo": "Test-Launcher-Pokemon-TRI",
   "manifestAssetName": "manifest.json",
   "gameDirectory": "Game",
   "gameExecutable": "Game.exe",
