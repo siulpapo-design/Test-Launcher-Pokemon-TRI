@@ -8,7 +8,9 @@ _staging/
 
 # Local launcher runtime state
 launcher_state.json
+launcher.log*
 *.log
+Servidor/party_save*.json
 
 # Keep example game folder out of repo if placed locally
 Game/

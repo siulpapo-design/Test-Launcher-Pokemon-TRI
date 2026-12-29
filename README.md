@@ -39,13 +39,17 @@ Launcher PokemonTRI/
 
 ### Separación en la PC del jugador
 
-El launcher y el juego viven en carpetas separadas:
+El launcher, el juego y el servidor cooperativo viven en carpetas separadas (la carpeta original de RPG Maker XP nunca se modifica):
 
 ```text
 CarpetaDistribucion/
 ├── PokemonTRILauncher.exe
 ├── launcher.config.json
 ├── launcher_state.json       (se crea automáticamente)
+├── launcher.log              (registro de diagnóstico)
+├── Servidor/                 (opcional, para alojar partidas cooperativas)
+│   ├── ServidorPokemonTRI.exe
+│   └── party_save.json       (progreso cooperativo, nunca se sobrescribe)
 └── Game/                     (carpeta configurable en launcher.config.json)
     ├── Game.exe
     ├── Data/
@@ -91,17 +95,16 @@ Por defecto, tanto el launcher como `generate-manifest.ps1`:
 
 ---
 
-## 3. Cómo funciona la actualización segura
+## 3. Cómo funciona la actualización rápida y segura
 
-1. Consulta `https://api.github.com/repos/{owner}/{repo}/releases/latest`.
-2. Descarga el asset `manifest.json` del último Release.
-3. Compara cada archivo local contra `manifest.json` (existencia, tamaño y **SHA-256**).
-4. Ignora cualquier archivo excluido (reglas locales + `excludedPatterns` del manifiesto).
-5. Descarga **únicamente** los archivos nuevos o modificados a una carpeta temporal (`_staging/<id>/files/`).
-6. Verifica el **SHA-256** y el tamaño de cada archivo descargado **antes** de reemplazar nada.
-7. Si `Game.exe` está cerrado, realiza respaldo temporal de los archivos a reemplazar y los sustituye de forma segura (con *rollback* automático si ocurre un error a mitad del proceso).
-8. Limpia `_staging/` y actualiza `launcher_state.json`.
-9. Si no hay internet pero `Game.exe` existe y `allowOfflinePlay` es `true`, permite jugar en modo sin conexión.
+1. Consulta el último Release en GitHub (si la API REST alcanza su límite de 60 peticiones/hora, cambia automáticamente a la descarga directa `/releases/latest/download/manifest.json` sin límite de API).
+2. Descarga `manifest.json` y compara cada archivo local por existencia, tamaño y **SHA-256**.
+3. Ignora cualquier archivo excluido (saves, `party_save*.json` y configs locales).
+4. **Modo rápido (instalación inicial o actualizaciones grandes):** si el manifiesto incluye `fullPackage` (ej. `PokemonTRI-v1.0.0.zip`), descarga ese único archivo mediante **8 conexiones HTTP Range en paralelo** (aprovechando conexiones de 600 Mbps en pocos segundos), verifica su SHA-256 y extrae únicamente los archivos necesarios a `_staging/`.
+5. **Modo incremental (actualizaciones pequeñas o respaldo automático):** descarga únicamente los archivos nuevos o modificados en paralelo (**24 conexiones simultáneas**, HTTP/2 si está disponible, reintentos automáticos con backoff) hacia `_staging/`.
+6. Si `Game.exe` está cerrado, realiza respaldo temporal de los archivos a reemplazar y los sustituye de forma segura (con *rollback* automático si ocurre un error).
+7. Limpia `_staging/` y actualiza `launcher_state.json`. Todos los errores de red se registran en `launcher.log`.
+8. Incluye un panel **Servidor cooperativo** para iniciar, detener y reiniciar `ServidorPokemonTRI.exe` (puerto `5000`), además de mostrar y copiar la IPv4 local (Radmin VPN / ZeroTier / LAN).
 
 ---
 
@@ -131,16 +134,21 @@ Luego sube `dist/manifest.json` y el contenido de `dist/assets/` al Release `v1.
 
 #### Si tu juego tiene 1,000 archivos o más (recomendado para RPG Maker XP / Essentials)
 
-Usa `-BaseUrl` apuntando al host estático donde subas la carpeta compilada del juego (por ejemplo, una rama/carpeta de GitHub con `raw.githubusercontent.com`, GitHub Pages, Cloudflare R2 o S3), y sube únicamente `manifest.json` al Release de GitHub:
+Usa `-BaseUrl` para las actualizaciones incrementales **y** `-CreatePackageZip` para generar el paquete ZIP rápido de instalación inicial (se sube junto con `manifest.json` al Release de GitHub):
 
 ```powershell
-.\tools\generate-manifest.ps1 `
-    -GameDir "C:\Builds\PokemonTRI" `
+powershell -ExecutionPolicy Bypass -File .\tools\generate-manifest.ps1 `
+    -GameDir "C:\PokemonTRI\Essentials FRLG" `
     -Version "v1.0.1" `
     -OutputPath ".\dist\manifest.json" `
-    -BaseUrl "https://raw.githubusercontent.com/TU_USUARIO/TU_REPOSITORIO/v1.0.1/GameBuild/" `
+    -BaseUrl "https://raw.githubusercontent.com/TU_USUARIO/TU_REPOSITORIO/main/GameBuild/" `
+    -CreatePackageZip `
+    -PackageUrlPrefix "https://github.com/TU_USUARIO/TU_REPOSITORIO/releases/download/v1.0.1/" `
+    -SyncGameBuildDir ".\GameBuild" `
     -Notes "Parche v1.0.1"
 ```
+
+La carpeta original `C:\PokemonTRI\Essentials FRLG` se lee siempre en **modo solo lectura** (no se modifica).
 
 ### Opción B: GitHub Actions (`.github/workflows/release-manifest.yml`)
 

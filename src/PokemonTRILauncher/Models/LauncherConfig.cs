@@ -22,14 +22,23 @@ public sealed class LauncherConfig
     public string GameExecutable { get; set; } = "Game.exe";
     public string StagingDirectory { get; set; } = "_staging";
     public string StateFileName { get; set; } = "launcher_state.json";
+    public string LogFileName { get; set; } = "launcher.log";
 
     public bool AutoCheckOnStartup { get; set; } = true;
     public bool AllowOfflinePlay { get; set; } = true;
     public bool MinimizeOnGameLaunch { get; set; } = false;
     public int RequestTimeoutSeconds { get; set; } = 30;
-    public int DownloadTimeoutMinutes { get; set; } = 10;
-    public int MaxConcurrentDownloads { get; set; } = 8;
-    public int MaxDownloadRetries { get; set; } = 3;
+    public int DownloadTimeoutMinutes { get; set; } = 15;
+    public int MaxConcurrentDownloads { get; set; } = 24;
+    public int ParallelRangeStreams { get; set; } = 8;
+    public int FullPackageThresholdFiles { get; set; } = 50;
+    public int MaxDownloadRetries { get; set; } = 5;
+
+    // Servidor cooperativo local (independiente de la carpeta original del juego)
+    public string ServerDirectory { get; set; } = "Servidor";
+    public string ServerExecutable { get; set; } = "ServidorPokemonTRI.exe";
+    public int ServerPort { get; set; } = 5000;
+    public bool ShowServerConsole { get; set; } = true;
 
     /// <summary>
     /// Si es true, excluye TODOS los archivos .rxdata (incluso Data/*.rxdata).
@@ -99,8 +108,19 @@ public sealed class LauncherConfig
     public string ResolveStatePath(string baseDir) =>
         Path.GetFullPath(Path.Combine(baseDir, StateFileName));
 
+    public string ResolveLogPath(string baseDir) =>
+        Path.GetFullPath(Path.Combine(baseDir, LogFileName));
+
     public string ResolveGameExecutablePath(string baseDir) =>
         Path.Combine(ResolveGameDirectory(baseDir), GameExecutable);
+
+    public string ResolveServerDirectory(string baseDir) =>
+        Path.GetFullPath(Path.IsPathRooted(ServerDirectory)
+            ? ServerDirectory
+            : Path.Combine(baseDir, ServerDirectory));
+
+    public string ResolveServerExecutablePath(string baseDir) =>
+        Path.Combine(ResolveServerDirectory(baseDir), ServerExecutable);
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -162,9 +182,15 @@ public sealed class LauncherConfig
         config.GameExecutable = string.IsNullOrWhiteSpace(config.GameExecutable) ? "Game.exe" : config.GameExecutable.Trim();
         config.StagingDirectory = string.IsNullOrWhiteSpace(config.StagingDirectory) ? "_staging" : config.StagingDirectory.Trim();
         config.StateFileName = string.IsNullOrWhiteSpace(config.StateFileName) ? "launcher_state.json" : config.StateFileName.Trim();
+        config.LogFileName = string.IsNullOrWhiteSpace(config.LogFileName) ? "launcher.log" : config.LogFileName.Trim();
+        config.ServerDirectory = string.IsNullOrWhiteSpace(config.ServerDirectory) ? "Servidor" : config.ServerDirectory.Trim();
+        config.ServerExecutable = string.IsNullOrWhiteSpace(config.ServerExecutable) ? "ServidorPokemonTRI.exe" : config.ServerExecutable.Trim();
+        config.ServerPort = Math.Clamp(config.ServerPort, 1, 65535);
         config.RequestTimeoutSeconds = Math.Clamp(config.RequestTimeoutSeconds, 5, 300);
         config.DownloadTimeoutMinutes = Math.Clamp(config.DownloadTimeoutMinutes, 1, 120);
-        config.MaxConcurrentDownloads = Math.Clamp(config.MaxConcurrentDownloads, 1, 32);
+        config.MaxConcurrentDownloads = Math.Clamp(config.MaxConcurrentDownloads, 1, 64);
+        config.ParallelRangeStreams = Math.Clamp(config.ParallelRangeStreams, 1, 16);
+        config.FullPackageThresholdFiles = Math.Clamp(config.FullPackageThresholdFiles, 1, 100000);
         config.MaxDownloadRetries = Math.Clamp(config.MaxDownloadRetries, 0, 10);
         config.ExcludedExtensions ??= [];
         config.ExcludedPaths ??= [];

@@ -28,6 +28,12 @@ public static class FormatHelper
             return "—";
         }
 
+        var mbps = bytesPerSecond * 8.0 / 1_000_000.0;
+        if (mbps >= 1.0)
+        {
+            return $"{FormatBytes((long)bytesPerSecond)}/s ({mbps:0.#} Mbps)";
+        }
+
         return $"{FormatBytes((long)bytesPerSecond)}/s";
     }
 }

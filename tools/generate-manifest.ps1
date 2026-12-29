@@ -1,19 +1,27 @@
 ﻿<#
 .SYNOPSIS
-    Genera manifest.json con hashes SHA-256 y tamaños para el juego compilado de RPG Maker XP.
+    Genera manifest.json (SHA-256 + tamaños) y opcionalmente el paquete ZIP completo para descargas rápidas.
 
 .DESCRIPTION
-    Escanea la carpeta del juego compilado (separada del proyecto del launcher),
+    Lee la carpeta original del juego en modo SOLO LECTURA (sin modificarla),
     excluye partidas guardadas y configuraciones locales, calcula SHA-256 y tamaño
-    en bytes de cada archivo y produce manifest.json compatible con PokemonTRILauncher.
+    en bytes de cada archivo, y produce manifest.json compatible con PokemonTRILauncher.
 
-    Funciona en Windows PowerShell 5.1 y PowerShell 7+ (Windows/Linux/macOS) sin requerir Python.
+    Opciones adicionales:
+    - -CreatePackageZip: crea dist/PokemonTRI-<Version>.zip con los archivos exactos del
+      manifiesto y agrega el bloque "fullPackage" (assetName, url, sha256, size) para que
+      el launcher descargue instalaciones iniciales o actualizaciones grandes a máxima velocidad
+      (600+ Mbps) en lugar de hacer miles de peticiones HTTP.
+    - -SyncGameBuildDir: sincroniza (copia) los archivos incluidos hacia una carpeta GameBuild/
+      separada para mantener actualizadas las descargas incrementales por archivo.
 
 .EXAMPLE
-    .\tools\generate-manifest.ps1 -GameDir "C:\Builds\PokemonTRI" -Version "v1.0.0" -BaseUrl "https://cdn.ejemplo.com/pokemontri/v1.0.0/"
-
-.EXAMPLE
-    .\tools\generate-manifest.ps1 -GameDir "C:\Builds\PokemonTRI" -Version "v1.0.1" -AssetNameMode FlattenDoubleUnderscore -StageAssetsDir ".\dist\assets"
+    .\tools\generate-manifest.ps1 `
+        -GameDir "C:\PokemonTRI\Essentials FRLG" `
+        -Version "v1.0.0" `
+        -BaseUrl "https://raw.githubusercontent.com/siulpapo-design/Test-Launcher-Pokemon-TRI/main/GameBuild/" `
+        -CreatePackageZip `
+        -PackageUrlPrefix "https://github.com/siulpapo-design/Test-Launcher-Pokemon-TRI/releases/download/v1.0.0/"
 #>
 [CmdletBinding()]
 param(
@@ -35,6 +43,14 @@ param(
 
     [string]$BaseUrl = "",
 
+    [switch]$CreatePackageZip,
+
+    [string]$PackageOutputPath = "",
+
+    [string]$PackageUrlPrefix = "",
+
+    [string]$SyncGameBuildDir = "",
+
     [ValidateSet("None", "FlattenDoubleUnderscore", "Sha256Prefix")]
     [string]$AssetNameMode = "None",
 
@@ -51,8 +67,11 @@ param(
         "Save/",
         "Backups/",
         "Screenshots/",
+        "Servidor/party_save.json",
+        "Servidor/party_save.bak.json",
         "launcher.config.json",
         "launcher_state.json",
+        "launcher.log",
         "local_config.json",
         "user_config.json",
         "local.cfg",
@@ -64,6 +83,7 @@ param(
         "Save*.rxdata",
         "Game.rxdata",
         "*save*.rxdata",
+        "party_save*.json",
         "options.rxdata",
         "*.rxdata.bak"
     )
@@ -177,6 +197,7 @@ $rootNormalized = $resolvedGameDir.TrimEnd([System.IO.Path]::DirectorySeparatorC
 $allFiles = Get-ChildItem -LiteralPath $resolvedGameDir -Recurse -File | Sort-Object FullName
 
 $entries = [System.Collections.Generic.List[object]]::new()
+$includedFiles = [System.Collections.Generic.List[object]]::new()
 $excludedCount = 0
 [long]$totalBytes = 0
 
@@ -213,10 +234,120 @@ foreach ($file in $allFiles) {
     }
 
     $entries.Add($entry)
+    $includedFiles.Add([pscustomobject]@{
+        Relative = $relative
+        FullName = $file.FullName
+        Size     = $size
+        Sha256   = $sha256
+    })
 }
 
 # Ordenar de forma determinista por ruta
 $sortedEntries = @($entries | Sort-Object { $_.path })
+$sortedIncluded = @($includedFiles | Sort-Object Relative)
+
+# Sincronización opcional de carpeta GameBuild/ (copia incremental sin tocar la carpeta original)
+if (-not [string]::IsNullOrWhiteSpace($SyncGameBuildDir)) {
+    $syncFull = [System.IO.Path]::GetFullPath($SyncGameBuildDir)
+    New-Item -ItemType Directory -Path $syncFull -Force | Out-Null
+    $createdDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $validRelSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $copied = 0
+    $skippedSame = 0
+
+    foreach ($item in $sortedIncluded) {
+        [void]$validRelSet.Add($item.Relative)
+        $dstPath = Join-Path $syncFull ($item.Relative -replace '/', '\')
+        $dstDir = [System.IO.Path]::GetDirectoryName($dstPath)
+        if ($createdDirs.Add($dstDir) -and -not [System.IO.Directory]::Exists($dstDir)) {
+            [void][System.IO.Directory]::CreateDirectory($dstDir)
+        }
+
+        if (Test-Path -LiteralPath $dstPath -PathType Leaf) {
+            $dstLen = (Get-Item -LiteralPath $dstPath).Length
+            if ($dstLen -eq $item.Size) {
+                $dstHash = Get-FileSha256Hex -FilePath $dstPath
+                if ($dstHash -eq $item.Sha256) {
+                    $skippedSame++
+                    continue
+                }
+            }
+        }
+
+        [System.IO.File]::Copy($item.FullName, $dstPath, $true)
+        $copied++
+    }
+
+    Write-Host "GameBuild sincronizado en: $syncFull (copiados=$copied, sin cambios=$skippedSame)" -ForegroundColor Cyan
+}
+
+$outputFullPath = [System.IO.Path]::GetFullPath($OutputPath)
+$outputParent = [System.IO.Path]::GetDirectoryName($outputFullPath)
+if (-not [string]::IsNullOrEmpty($outputParent) -and -not (Test-Path -LiteralPath $outputParent)) {
+    New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
+}
+
+# Creación opcional del paquete ZIP completo para descargas rápidas
+$fullPackageObj = $null
+if ($CreatePackageZip) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    $safeVersion = ($Version -replace '[^A-Za-z0-9._-]', '_')
+    if ([string]::IsNullOrWhiteSpace($PackageOutputPath)) {
+        $PackageOutputPath = Join-Path $outputParent "PokemonTRI-$safeVersion.zip"
+    }
+    $pkgFullPath = [System.IO.Path]::GetFullPath($PackageOutputPath)
+    $pkgParent = [System.IO.Path]::GetDirectoryName($pkgFullPath)
+    if (-not [string]::IsNullOrEmpty($pkgParent) -and -not (Test-Path -LiteralPath $pkgParent)) {
+        New-Item -ItemType Directory -Path $pkgParent -Force | Out-Null
+    }
+    if (Test-Path -LiteralPath $pkgFullPath) {
+        Remove-Item -LiteralPath $pkgFullPath -Force
+    }
+
+    Write-Host "Creando paquete ZIP rápido: $pkgFullPath ..." -ForegroundColor Cyan
+    $zipStream = [System.IO.File]::Open($pkgFullPath, [System.IO.FileMode]::Create)
+    try {
+        $archive = [System.IO.Compression.ZipArchive]::new($zipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+        try {
+            foreach ($item in $sortedIncluded) {
+                $ext = [System.IO.Path]::GetExtension($item.Relative).ToLowerInvariant()
+                # Archivos ya comprimidos (.ogg, .png, .mp3) se empaquetan rápido con NoCompression/Fastest.
+                $level = if ($ext -in @(".ogg", ".mp3", ".png", ".jpg", ".jpeg", ".gif", ".zip", ".rar")) {
+                    [System.IO.Compression.CompressionLevel]::NoCompression
+                } else {
+                    [System.IO.Compression.CompressionLevel]::Optimal
+                }
+                [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $item.FullName, $item.Relative, $level)
+            }
+        } finally {
+            $archive.Dispose()
+        }
+    } finally {
+        $zipStream.Dispose()
+    }
+
+    $pkgFileInfo = Get-Item -LiteralPath $pkgFullPath
+    $pkgSha256 = Get-FileSha256Hex -FilePath $pkgFullPath
+    $pkgAssetName = $pkgFileInfo.Name
+    $pkgUrl = ""
+    if (-not [string]::IsNullOrWhiteSpace($PackageUrlPrefix)) {
+        $pkgUrl = $PackageUrlPrefix.Trim().TrimEnd('/') + "/" + $pkgAssetName
+    }
+
+    $fullPackageObj = [ordered]@{
+        assetName = $pkgAssetName
+        sha256    = $pkgSha256
+        size      = [long]$pkgFileInfo.Length
+    }
+    if (-not [string]::IsNullOrWhiteSpace($pkgUrl)) {
+        $fullPackageObj["url"] = $pkgUrl
+    }
+
+    $pkgMb = [math]::Round($pkgFileInfo.Length / 1MB, 2)
+    Write-Host "  Paquete ZIP creado: $pkgAssetName ($pkgMb MB, SHA-256=$pkgSha256)" -ForegroundColor Green
+}
 
 $manifest = [ordered]@{
     schemaVersion    = 1
@@ -226,18 +357,15 @@ $manifest = [ordered]@{
     executable       = $Executable
     notes            = $Notes
     excludedPatterns = $ExcludedPatterns
-    files            = $sortedEntries
 }
 
 if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
     $manifest["baseUrl"] = $BaseUrl.Trim()
 }
-
-$outputFullPath = [System.IO.Path]::GetFullPath($OutputPath)
-$outputParent = [System.IO.Path]::GetDirectoryName($outputFullPath)
-if (-not [string]::IsNullOrEmpty($outputParent) -and -not (Test-Path -LiteralPath $outputParent)) {
-    New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
+if ($null -ne $fullPackageObj) {
+    $manifest["fullPackage"] = $fullPackageObj
 }
+$manifest["files"] = $sortedEntries
 
 $json = $manifest | ConvertTo-Json -Depth 10
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
@@ -252,6 +380,6 @@ if ($shouldStageAssets) {
     Write-Host "  Assets preparados: $StageAssetsDir"
 }
 
-if ($sortedEntries.Count -gt 999) {
-    Write-Warning "El manifiesto contiene $($sortedEntries.Count) archivos. GitHub Releases permite máximo 1,000 assets por release. Usa -BaseUrl (GitHub Pages, Cloudflare R2, S3 o raw.githubusercontent.com) para servir archivos individuales."
+if ($sortedEntries.Count -gt 999 -and [string]::IsNullOrWhiteSpace($BaseUrl) -and $null -eq $fullPackageObj) {
+    Write-Warning "El manifiesto contiene $($sortedEntries.Count) archivos. GitHub Releases permite máximo 1,000 assets por release. Usa -BaseUrl o -CreatePackageZip."
 }

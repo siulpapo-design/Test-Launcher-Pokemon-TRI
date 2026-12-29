@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using PokemonTRILauncher.Models;
 
 namespace PokemonTRILauncher.Services;
@@ -10,12 +11,18 @@ public sealed class LauncherNetworkException : Exception
 {
     public string UserMessage { get; }
     public string? Suggestion { get; }
+    public HttpStatusCode? StatusCode { get; }
 
-    public LauncherNetworkException(string userMessage, string? suggestion = null, Exception? inner = null)
+    public LauncherNetworkException(
+        string userMessage,
+        string? suggestion = null,
+        Exception? inner = null,
+        HttpStatusCode? statusCode = null)
         : base(userMessage, inner)
     {
         UserMessage = userMessage;
         Suggestion = suggestion;
+        StatusCode = statusCode;
     }
 }
 
@@ -26,6 +33,10 @@ public sealed class GitHubReleaseService : IDisposable
     private readonly LauncherConfig _config;
     private readonly HttpClient _apiClient;
     private readonly HttpClient _downloadClient;
+
+    private static readonly Regex TagFromReleaseUrlRegex = new(
+        @"/releases/download/([^/]+)/",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -38,14 +49,13 @@ public sealed class GitHubReleaseService : IDisposable
     {
         _config = config;
 
-        _apiClient = CreateClient(TimeSpan.FromSeconds(config.RequestTimeoutSeconds), maxConnectionsPerServer: 4);
+        _apiClient = CreateClient(TimeSpan.FromSeconds(config.RequestTimeoutSeconds), maxConnectionsPerServer: 8);
         _apiClient.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         _apiClient.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
 
-        _downloadClient = CreateClient(
-            TimeSpan.FromMinutes(config.DownloadTimeoutMinutes),
-            maxConnectionsPerServer: Math.Max(8, config.MaxConcurrentDownloads * 2));
+        var maxConns = Math.Max(32, Math.Max(config.MaxConcurrentDownloads, config.ParallelRangeStreams) * 2);
+        _downloadClient = CreateClient(TimeSpan.FromMinutes(config.DownloadTimeoutMinutes), maxConns);
     }
 
     public HttpClient DownloadClient => _downloadClient;
@@ -59,6 +69,23 @@ public sealed class GitHubReleaseService : IDisposable
                 $"Edita '{LauncherConfig.DefaultFileName}' y reemplaza 'githubOwner' y 'githubRepo'.");
         }
 
+        // 1. Intentar consultar la API oficial de GitHub (obtiene notas y lista de assets).
+        // 2. Si GitHub devuelve límite de API (403/429), usar la ruta directa sin límite de API:
+        //    https://github.com/{owner}/{repo}/releases/latest/download/{manifestAssetName}
+        try
+        {
+            return await FetchViaApiAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (LauncherNetworkException ex) when (
+            ex.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+        {
+            LauncherLogger.Warn($"GitHub API rate-limited ({ex.StatusCode}); usando descarga directa de /releases/latest/download/.");
+            return await FetchViaDirectLatestRedirectAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<ReleaseFetchResult> FetchViaApiAsync(CancellationToken cancellationToken)
+    {
         var apiUrl = $"https://api.github.com/repos/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/latest";
 
         GitHubReleaseInfo release;
@@ -113,6 +140,91 @@ public sealed class GitHubReleaseService : IDisposable
             .ConfigureAwait(false);
 
         return new ReleaseFetchResult(release, manifest);
+    }
+
+    private async Task<ReleaseFetchResult> FetchViaDirectLatestRedirectAsync(CancellationToken cancellationToken)
+    {
+        var directUrl =
+            $"https://github.com/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/latest/download/{Uri.EscapeDataString(_config.ManifestAssetName)}";
+
+        var syntheticRelease = new GitHubReleaseInfo
+        {
+            TagName = string.Empty,
+            Assets = []
+        };
+
+        try
+        {
+            using var response = await _apiClient.GetAsync(directUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            EnsureGitHubResponseSucceeded(response, $"descargar '{_config.ManifestAssetName}' desde el último Release");
+
+            var finalUrl = response.RequestMessage?.RequestUri?.ToString() ?? string.Empty;
+            var tagMatch = TagFromReleaseUrlRegex.Match(finalUrl);
+            if (tagMatch.Success)
+            {
+                syntheticRelease.TagName = Uri.UnescapeDataString(tagMatch.Groups[1].Value);
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            var manifest = await JsonSerializer.DeserializeAsync<GameManifest>(stream, JsonOptions, cancellationToken)
+                .ConfigureAwait(false)
+                ?? throw new LauncherNetworkException($"El archivo '{_config.ManifestAssetName}' está vacío.");
+
+            if (string.IsNullOrWhiteSpace(manifest.Version))
+            {
+                manifest.Version = syntheticRelease.TagName;
+            }
+
+            if (string.IsNullOrWhiteSpace(syntheticRelease.TagName))
+            {
+                syntheticRelease.TagName = manifest.Version;
+            }
+
+            manifest.Files ??= [];
+
+            // Si el manifiesto declara fullPackage con assetName pero sin URL, sintetizamos la URL directa de Release.
+            if (manifest.FullPackage is { AssetName: { Length: > 0 } pkgAsset })
+            {
+                var pkgUrl = !string.IsNullOrWhiteSpace(manifest.FullPackage.Url)
+                    ? manifest.FullPackage.Url
+                    : $"https://github.com/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/latest/download/{Uri.EscapeDataString(pkgAsset)}";
+
+                syntheticRelease.Assets.Add(new GitHubReleaseAsset
+                {
+                    Name = pkgAsset,
+                    Size = manifest.FullPackage.Size,
+                    BrowserDownloadUrl = pkgUrl
+                });
+            }
+
+            return new ReleaseFetchResult(syntheticRelease, manifest);
+        }
+        catch (LauncherNetworkException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new LauncherNetworkException(
+                "Tiempo de espera agotado al descargar el manifiesto desde GitHub.",
+                "Comprueba tu conexión a internet e inténtalo de nuevo.");
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new LauncherNetworkException(
+                "No se pudo descargar el manifiesto desde GitHub.",
+                "Verifica tu conexión a internet e inténtalo de nuevo.",
+                ex);
+        }
+        catch (JsonException ex)
+        {
+            throw new LauncherNetworkException(
+                $"El archivo '{_config.ManifestAssetName}' del Release está corrupto o mal formado.",
+                "Revisa la generación de manifest.json antes de publicar el Release.",
+                ex);
+        }
     }
 
     private async Task<GameManifest> DownloadManifestAsync(
@@ -180,6 +292,37 @@ public sealed class GitHubReleaseService : IDisposable
         }
     }
 
+    public string? ResolveFullPackageUrl(GameManifest manifest, GitHubReleaseInfo release)
+    {
+        var pkg = manifest.FullPackage;
+        if (pkg is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.AssetName))
+        {
+            var matched = release.Assets.FirstOrDefault(a =>
+                a.Name.Equals(pkg.AssetName, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null && !string.IsNullOrWhiteSpace(matched.BrowserDownloadUrl))
+            {
+                return matched.BrowserDownloadUrl;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.Url))
+        {
+            return pkg.Url.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.AssetName) && !string.IsNullOrWhiteSpace(release.TagName))
+        {
+            return $"https://github.com/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/download/{Uri.EscapeDataString(release.TagName)}/{Uri.EscapeDataString(pkg.AssetName)}";
+        }
+
+        return null;
+    }
+
     public static string? ResolveFileDownloadUrl(
         ManifestFileEntry entry,
         GameManifest manifest,
@@ -241,7 +384,8 @@ public sealed class GitHubReleaseService : IDisposable
             case HttpStatusCode.NotFound:
                 throw new LauncherNetworkException(
                     $"No se encontró el repositorio o un Release publicado al {actionDescription} (HTTP 404).",
-                    "Verifica githubOwner/githubRepo y que exista al menos un Release público (no borrador).");
+                    "Verifica githubOwner/githubRepo y que exista al menos un Release público (no borrador).",
+                    statusCode: response.StatusCode);
 
             case HttpStatusCode.Forbidden:
             case HttpStatusCode.TooManyRequests:
@@ -254,17 +398,20 @@ public sealed class GitHubReleaseService : IDisposable
                 }
                 throw new LauncherNetworkException(
                     $"GitHub rechazó la solicitud al {actionDescription} (HTTP {(int)response.StatusCode}).",
-                    resetHint);
+                    resetHint,
+                    statusCode: response.StatusCode);
 
             case HttpStatusCode.Unauthorized:
                 throw new LauncherNetworkException(
                     "El repositorio requiere autenticación (HTTP 401).",
-                    "Asegúrate de que el repositorio de Releases sea público.");
+                    "Asegúrate de que el repositorio de Releases sea público.",
+                    statusCode: response.StatusCode);
 
             default:
                 throw new LauncherNetworkException(
                     $"Error de servidor al {actionDescription} (HTTP {(int)response.StatusCode} {response.ReasonPhrase}).",
-                    "Inténtalo de nuevo más tarde.");
+                    "Inténtalo de nuevo más tarde.",
+                    statusCode: response.StatusCode);
         }
     }
 
@@ -272,18 +419,23 @@ public sealed class GitHubReleaseService : IDisposable
     {
         var handler = new SocketsHttpHandler
         {
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(3),
+            PooledConnectionIdleTimeout = TimeSpan.FromMinutes(1),
             MaxConnectionsPerServer = maxConnectionsPerServer,
-            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+            EnableMultipleHttp2Connections = true,
+            AutomaticDecompression = DecompressionMethods.None,
+            ConnectTimeout = TimeSpan.FromSeconds(15)
         };
 
         var client = new HttpClient(handler)
         {
-            Timeout = timeout
+            Timeout = timeout,
+            DefaultRequestVersion = HttpVersion.Version20,
+            DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
 
         // GitHub API exige User-Agent en todas las peticiones.
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("PokemonTRILauncher/1.0 (+https://github.com)");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PokemonTRILauncher/1.1 (+https://github.com)");
         return client;
     }
 

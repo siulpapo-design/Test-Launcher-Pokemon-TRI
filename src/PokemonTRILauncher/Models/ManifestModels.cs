@@ -32,8 +32,30 @@ public sealed class GameManifest
     [JsonPropertyName("excludedPatterns")]
     public List<string>? ExcludedPatterns { get; set; }
 
+    /// <summary>
+    /// Paquete completo ZIP opcional en el Release para instalaciones iniciales y actualizaciones grandes
+    /// a máxima velocidad (evita miles de peticiones HTTP para archivos pequeños).
+    /// </summary>
+    [JsonPropertyName("fullPackage")]
+    public FullPackageInfo? FullPackage { get; set; }
+
     [JsonPropertyName("files")]
     public List<ManifestFileEntry> Files { get; set; } = [];
+}
+
+public sealed class FullPackageInfo
+{
+    [JsonPropertyName("assetName")]
+    public string? AssetName { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
 }
 
 public sealed class ManifestFileEntry

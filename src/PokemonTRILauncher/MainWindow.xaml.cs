@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 using PokemonTRILauncher.Helpers;
 using PokemonTRILauncher.Models;
 using PokemonTRILauncher.Services;
@@ -14,10 +15,14 @@ public partial class MainWindow : Window
     private readonly LauncherConfig _config;
     private readonly GitHubReleaseService _gitHubService;
     private readonly UpdateService _updateService;
+    private readonly GameServerService _serverService;
+    private readonly DispatcherTimer _serverStatusTimer;
 
     private UpdatePlan? _pendingPlan;
     private CancellationTokenSource? _activeCts;
     private bool _isBusy;
+    private bool _isServerBusy;
+    private string? _primaryServerIp;
 
     public MainWindow()
     {
@@ -26,8 +31,21 @@ public partial class MainWindow : Window
         _baseDir = AppContext.BaseDirectory;
         var (config, configWarning) = LauncherConfig.Load(_baseDir);
         _config = config;
+        LauncherLogger.Initialize(_config.ResolveLogPath(_baseDir));
+        LauncherLogger.Info($"Iniciando {_config.GameName} Launcher (baseDir={_baseDir})");
+
         _gitHubService = new GitHubReleaseService(_config);
         _updateService = new UpdateService(_config, _gitHubService, _baseDir);
+        _serverService = new GameServerService(
+            _config.ResolveServerExecutablePath(_baseDir),
+            _config.ServerPort,
+            _config.ShowServerConsole);
+
+        _serverStatusTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _serverStatusTimer.Tick += (_, _) => RefreshServerStatusUi();
 
         ApplyInitialUiState(configWarning);
 
@@ -49,6 +67,9 @@ public partial class MainWindow : Window
             ? (GameExecutableExists() ? "Sin registrar" : "No instalado")
             : state.InstalledVersion;
 
+        RefreshServerIpDisplay();
+        RefreshServerStatusUi();
+
         if (!string.IsNullOrWhiteSpace(configWarning))
         {
             ShowError(configWarning, $"Revisa '{LauncherConfig.DefaultFileName}' junto al ejecutable.");
@@ -59,6 +80,8 @@ public partial class MainWindow : Window
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
+        _serverStatusTimer.Start();
+
         if (!_config.IsGitHubConfigured)
         {
             SetBadge("Sin configurar", "#F59E0B", "#2B2110", "#78350F");
@@ -82,6 +105,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _serverStatusTimer.Stop();
         _activeCts?.Cancel();
         _activeCts?.Dispose();
         _gitHubService.Dispose();
@@ -138,6 +162,168 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ToggleServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isServerBusy)
+        {
+            return;
+        }
+
+        _isServerBusy = true;
+        SetServerButtonsEnabled(false);
+
+        try
+        {
+            var status = _serverService.GetStatus();
+            if (status.IsRunning)
+            {
+                SetServerBadge("Deteniendo...", "#F59E0B", "#2B2110", "#78350F");
+                await _serverService.StopAsync();
+            }
+            else
+            {
+                SetServerBadge("Iniciando...", "#38BDF8", "#0F2436", "#1D4D73");
+                await _serverService.StartAsync();
+            }
+
+            HideError();
+        }
+        catch (Exception ex)
+        {
+            LauncherLogger.Error("Error al iniciar/detener el servidor", ex);
+            ShowError(
+                $"No se pudo cambiar el estado del servidor: {ex.Message}",
+                $"Verifica que '{_config.ServerExecutable}' exista dentro de '{_serverService.ServerDirectory}'.");
+        }
+        finally
+        {
+            _isServerBusy = false;
+            RefreshServerStatusUi();
+        }
+    }
+
+    private async void RestartServerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isServerBusy)
+        {
+            return;
+        }
+
+        _isServerBusy = true;
+        SetServerButtonsEnabled(false);
+        SetServerBadge("Reiniciando...", "#38BDF8", "#0F2436", "#1D4D73");
+
+        try
+        {
+            await _serverService.RestartAsync();
+            HideError();
+        }
+        catch (Exception ex)
+        {
+            LauncherLogger.Error("Error al reiniciar el servidor", ex);
+            ShowError(
+                $"No se pudo reiniciar el servidor: {ex.Message}",
+                $"Verifica que '{_config.ServerExecutable}' exista dentro de '{_serverService.ServerDirectory}'.");
+        }
+        finally
+        {
+            _isServerBusy = false;
+            RefreshServerStatusUi();
+        }
+    }
+
+    private void CopyServerIpButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshServerIpDisplay();
+        var valueToCopy = _primaryServerIp ?? $"127.0.0.1:{_serverService.Port}";
+        try
+        {
+            Clipboard.SetText(valueToCopy);
+            ProgressDetailText.Text = $"Dirección copiada al portapapeles: {valueToCopy}";
+        }
+        catch (Exception ex)
+        {
+            ShowError($"No se pudo copiar la IP: {ex.Message}", valueToCopy);
+        }
+    }
+
+    private void ServerFolderButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dir = _serverService.ServerDirectory;
+        try
+        {
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowError($"No se pudo abrir la carpeta del servidor: {ex.Message}", dir);
+        }
+    }
+
+    private void RefreshServerIpDisplay()
+    {
+        var ips = GameServerService.GetLocalIpv4Addresses();
+        if (ips.Count == 0)
+        {
+            _primaryServerIp = $"127.0.0.1:{_serverService.Port}";
+            ServerIpText.Text = $"Local: 127.0.0.1:{_serverService.Port} (sin red LAN/VPN detectada)";
+            return;
+        }
+
+        _primaryServerIp = $"{ips[0].Address}:{_serverService.Port}";
+        var summary = string.Join(" · ", ips.Take(3).Select(e => $"{e.InterfaceName}: {e.Address}:{_serverService.Port}"));
+        ServerIpText.Text = summary;
+        ServerIpText.ToolTip = string.Join(Environment.NewLine, ips.Select(e => $"{e.InterfaceName}: {e.Address}:{_serverService.Port}"));
+    }
+
+    private void RefreshServerStatusUi()
+    {
+        if (_isServerBusy)
+        {
+            return;
+        }
+
+        var status = _serverService.GetStatus();
+        if (!status.ExecutableExists && !status.IsRunning)
+        {
+            SetServerBadge("No encontrado", "#F87171", "#2A1219", "#7F1D1D");
+            ToggleServerButton.Content = "Iniciar servidor";
+            ToggleServerButton.IsEnabled = false;
+            RestartServerButton.IsEnabled = false;
+            ServerIpText.Text = $"Coloca '{_config.ServerExecutable}' en: {_serverService.ServerDirectory}";
+            return;
+        }
+
+        if (status.IsRunning)
+        {
+            var label = status.ProcessId.HasValue
+                ? $"Activo · Puerto {status.Port} (PID {status.ProcessId})"
+                : $"Activo · Puerto {status.Port}";
+            SetServerBadge(label, "#10B981", "#0C2920", "#14533E");
+            ToggleServerButton.Content = "Detener servidor";
+            ToggleServerButton.IsEnabled = true;
+            RestartServerButton.IsEnabled = true;
+        }
+        else
+        {
+            SetServerBadge("Detenido", "#94A3B8", "#1E293B", "#243248");
+            ToggleServerButton.Content = "Iniciar servidor";
+            ToggleServerButton.IsEnabled = true;
+            RestartServerButton.IsEnabled = false;
+        }
+    }
+
+    private void SetServerButtonsEnabled(bool enabled)
+    {
+        ToggleServerButton.IsEnabled = enabled;
+        RestartServerButton.IsEnabled = enabled;
+    }
+
     private async Task CheckForUpdatesAsync()
     {
         HideError();
@@ -161,16 +347,24 @@ public partial class MainWindow : Window
             if (plan.HasUpdates)
             {
                 _pendingPlan = plan;
-                PendingSizeText.Text = FormatHelper.FormatBytes(plan.TotalDownloadBytes);
+                var displayBytes = (plan.HasValidFullPackage &&
+                                    (plan.FilesToUpdate.Count >= _config.FullPackageThresholdFiles ||
+                                     plan.TotalDownloadBytes >= (long)(plan.Manifest.FullPackage!.Size * 0.6)))
+                    ? plan.Manifest.FullPackage!.Size
+                    : plan.TotalDownloadBytes;
+
+                PendingSizeText.Text = FormatHelper.FormatBytes(displayBytes);
                 SetBadge("Actualización disponible", "#F59E0B", "#2B2110", "#78350F");
                 UpdateProgressBar.IsIndeterminate = false;
                 UpdateProgressBar.Value = 0;
                 ProgressPercentText.Text = "0%";
                 ProgressStatusText.Text =
-                    $"Se encontraron {plan.FilesToUpdate.Count} archivo(s) nuevos o modificados ({FormatHelper.FormatBytes(plan.TotalDownloadBytes)}).";
-                ProgressDetailText.Text = plan.SkippedExcludedCount > 0
-                    ? $"Archivos omitidos/protegidos (saves y configs locales): {plan.SkippedExcludedCount}."
-                    : "Listo para descargar en carpeta temporal antes de reemplazar.";
+                    $"Se encontraron {plan.FilesToUpdate.Count} archivo(s) nuevos o modificados ({FormatHelper.FormatBytes(displayBytes)}).";
+                ProgressDetailText.Text = plan.HasValidFullPackage && plan.FilesToUpdate.Count >= _config.FullPackageThresholdFiles
+                    ? "Modo descarga rápida activado (paquete ZIP con conexiones paralelas)."
+                    : plan.SkippedExcludedCount > 0
+                        ? $"Archivos omitidos/protegidos (saves y configs locales): {plan.SkippedExcludedCount}."
+                        : "Listo para descargar en carpeta temporal antes de reemplazar.";
                 ProgressStatsText.Text = $"{plan.UpToDateCount} sin cambios";
             }
             else
@@ -201,6 +395,7 @@ public partial class MainWindow : Window
         }
         catch (LauncherNetworkException ex)
         {
+            LauncherLogger.Error("Error de red al comprobar actualizaciones", ex);
             _pendingPlan = null;
             var offlinePlayable = _config.AllowOfflinePlay && GameExecutableExists();
             SetBadge(offlinePlayable ? "Sin conexión" : "Error de red", "#F87171", "#2A1219", "#7F1D1D");
@@ -215,6 +410,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            LauncherLogger.Error("Error al verificar archivos", ex);
             _pendingPlan = null;
             SetBadge("Error", "#F87171", "#2A1219", "#7F1D1D");
             ShowError($"Error al verificar archivos: {ex.Message}", "Revisa el manifiesto y los permisos de la carpeta del juego.");
@@ -263,7 +459,9 @@ public partial class MainWindow : Window
         catch (LauncherNetworkException ex)
         {
             SetBadge("Error de descarga", "#F87171", "#2A1219", "#7F1D1D");
-            ShowError(ex.UserMessage, "Tus archivos actuales no se sobrescribieron. " + (ex.Suggestion ?? string.Empty));
+            ShowError(
+                ex.UserMessage,
+                $"Tus archivos actuales no se sobrescribieron. {ex.Suggestion ?? string.Empty} (Detalle en {_config.LogFileName})");
             ProgressStatusText.Text = "Error de red durante la descarga.";
             ProgressStatsText.Text = string.Empty;
         }
@@ -272,7 +470,7 @@ public partial class MainWindow : Window
             SetBadge("Error", "#F87171", "#2A1219", "#7F1D1D");
             ShowError(
                 $"No se pudo completar la actualización: {ex.Message}",
-                "Se conservaron/restauraron los archivos anteriores y tus partidas están a salvo.");
+                $"Se conservaron/restauraron los archivos anteriores. Revisa '{_config.LogFileName}' para más detalle.");
             ProgressStatusText.Text = "Error al aplicar la actualización.";
             ProgressStatsText.Text = string.Empty;
         }
@@ -351,9 +549,11 @@ public partial class MainWindow : Window
 
         ProgressStatsText.Text = report.Phase switch
         {
+            UpdatePhase.Downloading when report.TotalBytes > 0 && report.TotalFiles <= 1 =>
+                $"{FormatHelper.FormatBytes(report.BytesDownloaded)} / {FormatHelper.FormatBytes(report.TotalBytes)} · {FormatHelper.FormatSpeed(report.SpeedBytesPerSecond)}",
             UpdatePhase.Downloading or UpdatePhase.Verifying when report.TotalBytes > 0 =>
                 $"{report.FilesCompleted}/{report.TotalFiles} · {FormatHelper.FormatBytes(report.BytesDownloaded)} / {FormatHelper.FormatBytes(report.TotalBytes)} · {FormatHelper.FormatSpeed(report.SpeedBytesPerSecond)}",
-            UpdatePhase.ComparingFiles or UpdatePhase.Verifying or UpdatePhase.Applying when report.TotalFiles > 0 =>
+            UpdatePhase.ComparingFiles or UpdatePhase.Verifying or UpdatePhase.Extracting or UpdatePhase.Applying when report.TotalFiles > 0 =>
                 $"{report.FilesCompleted} / {report.TotalFiles} archivos",
             _ => string.Empty
         };
@@ -403,6 +603,14 @@ public partial class MainWindow : Window
         StatusBadgeText.Foreground = BrushFromHex(foregroundHex);
         StatusBadge.Background = BrushFromHex(backgroundHex);
         StatusBadge.BorderBrush = BrushFromHex(borderHex);
+    }
+
+    private void SetServerBadge(string text, string foregroundHex, string backgroundHex, string borderHex)
+    {
+        ServerBadgeText.Text = text;
+        ServerBadgeText.Foreground = BrushFromHex(foregroundHex);
+        ServerBadge.Background = BrushFromHex(backgroundHex);
+        ServerBadge.BorderBrush = BrushFromHex(borderHex);
     }
 
     private void ShowError(string message, string? suggestion)
