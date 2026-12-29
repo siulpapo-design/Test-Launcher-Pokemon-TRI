@@ -351,8 +351,8 @@ public partial class MainWindow : Window
 
         ProgressStatsText.Text = report.Phase switch
         {
-            UpdatePhase.Downloading =>
-                $"{FormatHelper.FormatBytes(report.BytesDownloaded)} / {FormatHelper.FormatBytes(report.TotalBytes)} · {FormatHelper.FormatSpeed(report.SpeedBytesPerSecond)}",
+            UpdatePhase.Downloading or UpdatePhase.Verifying when report.TotalBytes > 0 =>
+                $"{report.FilesCompleted}/{report.TotalFiles} · {FormatHelper.FormatBytes(report.BytesDownloaded)} / {FormatHelper.FormatBytes(report.TotalBytes)} · {FormatHelper.FormatSpeed(report.SpeedBytesPerSecond)}",
             UpdatePhase.ComparingFiles or UpdatePhase.Verifying or UpdatePhase.Applying when report.TotalFiles > 0 =>
                 $"{report.FilesCompleted} / {report.TotalFiles} archivos",
             _ => string.Empty

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using PokemonTRILauncher.Models;
@@ -221,35 +222,100 @@ public sealed class UpdateService
         var totalFiles = plan.FilesToUpdate.Count;
         var totalBytes = plan.TotalDownloadBytes;
         long bytesDownloaded = 0;
+        var filesDownloaded = 0;
         var speedWatch = Stopwatch.StartNew();
+        long lastReportMs = 0;
+        var reportLock = new object();
+
+        void ReportThrottled(UpdatePhase phase, string statusText, string? currentFile, bool force = false)
+        {
+            var elapsedMs = speedWatch.ElapsedMilliseconds;
+            var shouldReport = force;
+
+            if (!shouldReport)
+            {
+                lock (reportLock)
+                {
+                    if (elapsedMs - lastReportMs >= 80)
+                    {
+                        lastReportMs = elapsedMs;
+                        shouldReport = true;
+                    }
+                }
+            }
+            else
+            {
+                lock (reportLock)
+                {
+                    lastReportMs = elapsedMs;
+                }
+            }
+
+            if (!shouldReport)
+            {
+                return;
+            }
+
+            var currentBytes = Interlocked.Read(ref bytesDownloaded);
+            var currentFiles = Volatile.Read(ref filesDownloaded);
+            var speed = elapsedMs > 0 ? currentBytes * 1000.0 / elapsedMs : 0;
+
+            progress?.Report(new UpdateProgress(
+                phase,
+                statusText,
+                CurrentFile: currentFile,
+                FilesCompleted: currentFiles,
+                TotalFiles: totalFiles,
+                BytesDownloaded: currentBytes,
+                TotalBytes: Math.Max(totalBytes, currentBytes),
+                SpeedBytesPerSecond: speed));
+        }
 
         try
         {
-            // 1. Descargar TODOS los archivos a la carpeta temporal antes de reemplazar nada.
-            for (var i = 0; i < totalFiles; i++)
+            // 1. Descargar TODOS los archivos en paralelo a la carpeta temporal antes de reemplazar nada.
+            var parallelOptions = new ParallelOptions
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                MaxDegreeOfParallelism = _config.MaxConcurrentDownloads,
+                CancellationToken = cancellationToken
+            };
 
-                var item = plan.FilesToUpdate[i];
+            var createdDirs = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(
+                StringComparer.OrdinalIgnoreCase);
+
+            await Parallel.ForEachAsync(plan.FilesToUpdate, parallelOptions, async (item, ct) =>
+            {
                 var relativeOsPath = item.NormalizedRelativePath.Replace('/', Path.DirectorySeparatorChar);
                 var tempFilePath = Path.Combine(downloadStagingDir, relativeOsPath);
                 var tempParent = Path.GetDirectoryName(tempFilePath);
-                if (!string.IsNullOrEmpty(tempParent))
+                if (!string.IsNullOrEmpty(tempParent) && createdDirs.TryAdd(tempParent, 0))
                 {
                     Directory.CreateDirectory(tempParent);
                 }
 
-                bytesDownloaded = await DownloadAndVerifyFileAsync(
+                await DownloadAndVerifyFileWithRetryAsync(
                     item,
                     tempFilePath,
-                    i,
-                    totalFiles,
-                    bytesDownloaded,
-                    totalBytes,
-                    speedWatch,
-                    progress,
-                    cancellationToken).ConfigureAwait(false);
-            }
+                    onBytesAdded: delta =>
+                    {
+                        Interlocked.Add(ref bytesDownloaded, delta);
+                        var doneCount = Volatile.Read(ref filesDownloaded);
+                        ReportThrottled(
+                            UpdatePhase.Downloading,
+                            $"Descargando ({doneCount}/{totalFiles}): {item.NormalizedRelativePath}",
+                            item.NormalizedRelativePath);
+                    },
+                    onFileVerified: () =>
+                    {
+                        var doneCount = Interlocked.Increment(ref filesDownloaded);
+                        ReportThrottled(
+                            UpdatePhase.Verifying,
+                            $"Descargando y verificando SHA-256 ({doneCount}/{totalFiles})...",
+                            item.NormalizedRelativePath,
+                            force: doneCount == totalFiles);
+                    },
+                    ct).ConfigureAwait(false);
+            }).ConfigureAwait(false);
 
             // 2. Reemplazar los archivos locales con respaldo para rollback en caso de error.
             var exclusions = new ExclusionRules(_config, plan.Manifest.ExcludedPatterns);
@@ -341,15 +407,68 @@ public sealed class UpdateService
         state.Save(statePath);
     }
 
-    private async Task<long> DownloadAndVerifyFileAsync(
+    private async Task DownloadAndVerifyFileWithRetryAsync(
         PlannedFileUpdate item,
         string tempFilePath,
-        int fileIndex,
-        int totalFiles,
-        long bytesDownloadedBeforeFile,
-        long totalBytes,
-        Stopwatch speedWatch,
-        IProgress<UpdateProgress>? progress,
+        Action<long> onBytesAdded,
+        Action onFileVerified,
+        CancellationToken cancellationToken)
+    {
+        var maxRetries = _config.MaxDownloadRetries;
+        for (var attempt = 0; ; attempt++)
+        {
+            long bytesAddedThisAttempt = 0;
+            try
+            {
+                await DownloadAndVerifyFileAsync(
+                    item,
+                    tempFilePath,
+                    delta =>
+                    {
+                        bytesAddedThisAttempt += delta;
+                        onBytesAdded(delta);
+                    },
+                    cancellationToken).ConfigureAwait(false);
+
+                onFileVerified();
+                return;
+            }
+            catch (Exception ex) when (attempt < maxRetries && IsTransientDownloadError(ex, cancellationToken))
+            {
+                if (bytesAddedThisAttempt > 0)
+                {
+                    onBytesAdded(-bytesAddedThisAttempt);
+                }
+
+                var delayMs = (int)Math.Min(4000, 400 * Math.Pow(2, attempt));
+                await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool IsTransientDownloadError(Exception ex, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+
+        if (ex is LauncherNetworkException netEx)
+        {
+            return netEx.InnerException is HttpRequestException ||
+                   netEx.UserMessage.Contains("HTTP 429", StringComparison.Ordinal) ||
+                   netEx.UserMessage.Contains("HTTP 408", StringComparison.Ordinal) ||
+                   netEx.UserMessage.Contains("HTTP 5", StringComparison.Ordinal) ||
+                   netEx.UserMessage.Contains("Tiempo de espera", StringComparison.Ordinal);
+        }
+
+        return ex is HttpRequestException || ex is IOException;
+    }
+
+    private async Task DownloadAndVerifyFileAsync(
+        PlannedFileUpdate item,
+        string tempFilePath,
+        Action<long> onBytesAdded,
         CancellationToken cancellationToken)
     {
         long currentFileBytes = 0;
@@ -362,9 +481,14 @@ public sealed class UpdateService
 
             if (!response.IsSuccessStatusCode)
             {
+                var status = (int)response.StatusCode;
+                var suggestion = response.StatusCode == HttpStatusCode.NotFound
+                    ? $"Verifica que la ruta exista en GitHub: {item.DownloadUrl}"
+                    : "Intenta actualizar nuevamente más tarde.";
+
                 throw new LauncherNetworkException(
-                    $"No se pudo descargar '{item.NormalizedRelativePath}' (HTTP {(int)response.StatusCode}).",
-                    "Intenta actualizar nuevamente más tarde.");
+                    $"No se pudo descargar '{item.NormalizedRelativePath}' (HTTP {status}).",
+                    suggestion);
             }
 
             await using var remoteStream = await response.Content
@@ -381,7 +505,6 @@ public sealed class UpdateService
 
             using var sha256 = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[StreamBufferSize];
-            var lastReportMs = 0L;
 
             while (true)
             {
@@ -394,36 +517,10 @@ public sealed class UpdateService
                 await localStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 sha256.AppendData(buffer, 0, read);
                 currentFileBytes += read;
-
-                var elapsedMs = speedWatch.ElapsedMilliseconds;
-                if (elapsedMs - lastReportMs >= 80)
-                {
-                    lastReportMs = elapsedMs;
-                    var totalSoFar = bytesDownloadedBeforeFile + currentFileBytes;
-                    var speed = elapsedMs > 0 ? totalSoFar * 1000.0 / elapsedMs : 0;
-
-                    progress?.Report(new UpdateProgress(
-                        UpdatePhase.Downloading,
-                        $"Descargando ({fileIndex + 1}/{totalFiles}): {item.NormalizedRelativePath}",
-                        CurrentFile: item.NormalizedRelativePath,
-                        FilesCompleted: fileIndex,
-                        TotalFiles: totalFiles,
-                        BytesDownloaded: totalSoFar,
-                        TotalBytes: Math.Max(totalBytes, totalSoFar),
-                        SpeedBytesPerSecond: speed));
-                }
+                onBytesAdded(read);
             }
 
             await localStream.FlushAsync(cancellationToken).ConfigureAwait(false);
-
-            progress?.Report(new UpdateProgress(
-                UpdatePhase.Verifying,
-                $"Verificando SHA-256 ({fileIndex + 1}/{totalFiles}): {item.NormalizedRelativePath}",
-                CurrentFile: item.NormalizedRelativePath,
-                FilesCompleted: fileIndex,
-                TotalFiles: totalFiles,
-                BytesDownloaded: bytesDownloadedBeforeFile + currentFileBytes,
-                TotalBytes: Math.Max(totalBytes, bytesDownloadedBeforeFile + currentFileBytes)));
 
             var actualHash = Convert.ToHexString(sha256.GetHashAndReset()).ToLowerInvariant();
             if (!HashService.AreHashesEqual(actualHash, item.Entry.Sha256))
@@ -457,8 +554,6 @@ public sealed class UpdateService
                 "Comprueba tu conexión a internet e inténtalo de nuevo.",
                 ex);
         }
-
-        return bytesDownloadedBeforeFile + currentFileBytes;
     }
 
     private static void MoveOrReplaceFile(string sourcePath, string destinationPath)

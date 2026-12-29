@@ -12,6 +12,8 @@
   "minimizeOnGameLaunch": false,
   "requestTimeoutSeconds": 30,
   "downloadTimeoutMinutes": 10,
+  "maxConcurrentDownloads": 8,
+  "maxDownloadRetries": 3,
   "excludeAllRxdata": false,
   "excludeRootRxdata": true,
   "excludedExtensions": [

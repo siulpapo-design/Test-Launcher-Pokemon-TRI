@@ -38,12 +38,14 @@ public sealed class GitHubReleaseService : IDisposable
     {
         _config = config;
 
-        _apiClient = CreateClient(TimeSpan.FromSeconds(config.RequestTimeoutSeconds));
+        _apiClient = CreateClient(TimeSpan.FromSeconds(config.RequestTimeoutSeconds), maxConnectionsPerServer: 4);
         _apiClient.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         _apiClient.DefaultRequestHeaders.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
 
-        _downloadClient = CreateClient(TimeSpan.FromMinutes(config.DownloadTimeoutMinutes));
+        _downloadClient = CreateClient(
+            TimeSpan.FromMinutes(config.DownloadTimeoutMinutes),
+            maxConnectionsPerServer: Math.Max(8, config.MaxConcurrentDownloads * 2));
     }
 
     public HttpClient DownloadClient => _downloadClient;
@@ -266,11 +268,12 @@ public sealed class GitHubReleaseService : IDisposable
         }
     }
 
-    private static HttpClient CreateClient(TimeSpan timeout)
+    private static HttpClient CreateClient(TimeSpan timeout, int maxConnectionsPerServer)
     {
         var handler = new SocketsHttpHandler
         {
             PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            MaxConnectionsPerServer = maxConnectionsPerServer,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
         };
 

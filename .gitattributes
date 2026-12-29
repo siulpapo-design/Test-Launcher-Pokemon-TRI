@@ -1,2 +1,19 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Preserve exact bytes (and SHA-256 hashes) for all game build files
+GameBuild/** -text
+*.rxdata binary
+*.ogg binary
+*.mp3 binary
+*.wav binary
+*.mid binary
+*.png binary
+*.jpg binary
+*.bmp binary
+*.gif binary
+*.exe binary
+*.dll binary
+*.sf2 binary
+*.ttf binary
+*.otf binary

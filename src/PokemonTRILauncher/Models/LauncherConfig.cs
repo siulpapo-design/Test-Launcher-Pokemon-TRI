@@ -28,6 +28,8 @@ public sealed class LauncherConfig
     public bool MinimizeOnGameLaunch { get; set; } = false;
     public int RequestTimeoutSeconds { get; set; } = 30;
     public int DownloadTimeoutMinutes { get; set; } = 10;
+    public int MaxConcurrentDownloads { get; set; } = 8;
+    public int MaxDownloadRetries { get; set; } = 3;
 
     /// <summary>
     /// Si es true, excluye TODOS los archivos .rxdata (incluso Data/*.rxdata).
@@ -162,6 +164,8 @@ public sealed class LauncherConfig
         config.StateFileName = string.IsNullOrWhiteSpace(config.StateFileName) ? "launcher_state.json" : config.StateFileName.Trim();
         config.RequestTimeoutSeconds = Math.Clamp(config.RequestTimeoutSeconds, 5, 300);
         config.DownloadTimeoutMinutes = Math.Clamp(config.DownloadTimeoutMinutes, 1, 120);
+        config.MaxConcurrentDownloads = Math.Clamp(config.MaxConcurrentDownloads, 1, 32);
+        config.MaxDownloadRetries = Math.Clamp(config.MaxDownloadRetries, 0, 10);
         config.ExcludedExtensions ??= [];
         config.ExcludedPaths ??= [];
         config.ExcludedPatterns ??= [];
