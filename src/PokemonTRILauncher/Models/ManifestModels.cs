@@ -39,8 +39,35 @@ public sealed class GameManifest
     [JsonPropertyName("fullPackage")]
     public FullPackageInfo? FullPackage { get; set; }
 
+    /// <summary>
+    /// Metadatos opcionales del ejecutable del launcher para auto-actualización sin reinstalar el juego.
+    /// </summary>
+    [JsonPropertyName("launcher")]
+    public LauncherPackageInfo? Launcher { get; set; }
+
     [JsonPropertyName("files")]
     public List<ManifestFileEntry> Files { get; set; } = [];
+}
+
+public sealed class LauncherPackageInfo
+{
+    [JsonPropertyName("version")]
+    public string Version { get; set; } = string.Empty;
+
+    [JsonPropertyName("assetName")]
+    public string? AssetName { get; set; }
+
+    [JsonPropertyName("url")]
+    public string? Url { get; set; }
+
+    [JsonPropertyName("sha256")]
+    public string Sha256 { get; set; } = string.Empty;
+
+    [JsonPropertyName("size")]
+    public long Size { get; set; }
+
+    [JsonPropertyName("notes")]
+    public string? Notes { get; set; }
 }
 
 public sealed class FullPackageInfo

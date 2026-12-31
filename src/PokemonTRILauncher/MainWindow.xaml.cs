@@ -1,6 +1,9 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using PokemonTRILauncher.Helpers;
@@ -15,10 +18,13 @@ public partial class MainWindow : Window
     private readonly LauncherConfig _config;
     private readonly GitHubReleaseService _gitHubService;
     private readonly UpdateService _updateService;
+    private readonly LauncherSelfUpdateService _launcherUpdateService;
     private readonly GameServerService _serverService;
     private readonly DispatcherTimer _serverStatusTimer;
+    private readonly DispatcherTimer _copyFeedbackTimer;
 
     private UpdatePlan? _pendingPlan;
+    private LauncherUpdateInfo? _pendingLauncherUpdate;
     private CancellationTokenSource? _activeCts;
     private bool _isBusy;
     private bool _isServerBusy;
@@ -36,6 +42,7 @@ public partial class MainWindow : Window
 
         _gitHubService = new GitHubReleaseService(_config);
         _updateService = new UpdateService(_config, _gitHubService, _baseDir);
+        _launcherUpdateService = new LauncherSelfUpdateService(_config, _gitHubService, _baseDir);
         _serverService = new GameServerService(
             _config.ResolveServerExecutablePath(_baseDir),
             _config.ServerPort,
@@ -47,6 +54,13 @@ public partial class MainWindow : Window
         };
         _serverStatusTimer.Tick += (_, _) => RefreshServerStatusUi();
 
+        _copyFeedbackTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(2)
+        };
+        _copyFeedbackTimer.Tick += (_, _) => ResetCopyIpButton();
+
+        StateChanged += MainWindow_StateChanged;
         ApplyInitialUiState(configWarning);
 
         Loaded += MainWindow_Loaded;
@@ -106,9 +120,59 @@ public partial class MainWindow : Window
     private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _serverStatusTimer.Stop();
+        _copyFeedbackTimer.Stop();
         _activeCts?.Cancel();
         _activeCts?.Dispose();
         _gitHubService.Dispose();
+    }
+
+    private void MainWindow_StateChanged(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Maximized)
+        {
+            // Evita el recorte de ~7px en los bordes con WindowChrome al maximizar.
+            WindowBorder.Margin = new Thickness(7);
+            WindowBorder.BorderThickness = new Thickness(0);
+            MaximizeRestoreIcon.Data = Geometry.Parse("M 2,0.5 L 9.5,0.5 L 9.5,8 M 0.5,2.5 L 8,2.5 L 8,10 L 0.5,10 Z");
+            MaximizeRestoreButton.ToolTip = "Restaurar";
+        }
+        else
+        {
+            WindowBorder.Margin = new Thickness(0);
+            WindowBorder.BorderThickness = new Thickness(1);
+            MaximizeRestoreIcon.Data = Geometry.Parse("M 0.5,0.5 L 9.5,0.5 L 9.5,9.5 L 0.5,9.5 Z");
+            MaximizeRestoreButton.ToolTip = "Maximizar";
+        }
+    }
+
+    private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2)
+        {
+            ToggleMaximizeRestore();
+            return;
+        }
+
+        if (e.ButtonState == MouseButtonState.Pressed)
+        {
+            DragMove();
+        }
+    }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e) =>
+        ToggleMaximizeRestore();
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) =>
+        Close();
+
+    private void ToggleMaximizeRestore()
+    {
+        WindowState = WindowState == WindowState.Maximized
+            ? WindowState.Normal
+            : WindowState.Maximized;
     }
 
     private async void CheckButton_Click(object sender, RoutedEventArgs e)
@@ -240,10 +304,41 @@ public partial class MainWindow : Window
         {
             Clipboard.SetText(valueToCopy);
             ProgressDetailText.Text = $"Dirección copiada al portapapeles: {valueToCopy}";
+            ShowCopyIpFeedback();
         }
         catch (Exception ex)
         {
             ShowError($"No se pudo copiar la IP: {ex.Message}", valueToCopy);
+        }
+    }
+
+    private void ShowCopyIpFeedback()
+    {
+        _copyFeedbackTimer.Stop();
+        CopyServerIpButton.Tag = "Copied";
+        SetCopyButtonLabel("¡Copiado!");
+        _copyFeedbackTimer.Start();
+    }
+
+    private void ResetCopyIpButton()
+    {
+        _copyFeedbackTimer.Stop();
+        CopyServerIpButton.Tag = null;
+        SetCopyButtonLabel("Copiar IP");
+    }
+
+    private void SetCopyButtonLabel(string label)
+    {
+        if (CopyServerIpButton.Content is StackPanel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is TextBlock tb)
+                {
+                    tb.Text = label;
+                    return;
+                }
+            }
         }
     }
 
@@ -293,9 +388,11 @@ public partial class MainWindow : Window
         {
             SetServerBadge("No encontrado", "#F87171", "#2A1219", "#7F1D1D");
             ToggleServerButton.Content = "Iniciar servidor";
+            ToggleServerButton.Tag = "Stopped";
             ToggleServerButton.IsEnabled = false;
             RestartServerButton.IsEnabled = false;
             ServerIpText.Text = $"Coloca '{_config.ServerExecutable}' en: {_serverService.ServerDirectory}";
+            ServerIpText.ToolTip = ServerIpText.Text;
             return;
         }
 
@@ -304,15 +401,17 @@ public partial class MainWindow : Window
             var label = status.ProcessId.HasValue
                 ? $"Activo · Puerto {status.Port} (PID {status.ProcessId})"
                 : $"Activo · Puerto {status.Port}";
-            SetServerBadge(label, "#10B981", "#0C2920", "#14533E");
+            SetServerBadge(label, "#22C55E", "#0C2920", "#14533E");
             ToggleServerButton.Content = "Detener servidor";
+            ToggleServerButton.Tag = "Running";
             ToggleServerButton.IsEnabled = true;
             RestartServerButton.IsEnabled = true;
         }
         else
         {
-            SetServerBadge("Detenido", "#94A3B8", "#1E293B", "#243248");
+            SetServerBadge("Detenido", "#93A8C6", "#1A253A", "#2A3C5B");
             ToggleServerButton.Content = "Iniciar servidor";
+            ToggleServerButton.Tag = "Stopped";
             ToggleServerButton.IsEnabled = true;
             RestartServerButton.IsEnabled = false;
         }
@@ -338,8 +437,14 @@ public partial class MainWindow : Window
             var plan = await _updateService.CheckForUpdatesAsync(progress, _activeCts.Token);
             _updateService.SaveCheckedState();
 
+            _pendingLauncherUpdate = await _launcherUpdateService
+                .CheckLauncherUpdateAsync(plan.Manifest, plan.Release, _activeCts.Token);
+            RefreshLauncherUpdateBanner();
+
             LatestVersionText.Text = plan.Manifest.Version;
-            ReleaseDateText.Text = plan.Manifest.ReleaseDate ?? string.Empty;
+            var rawDate = plan.Manifest.ReleaseDate;
+            ReleaseDateText.Text = FormatReleaseDateForDisplay(rawDate);
+            ReleaseDateText.ToolTip = string.IsNullOrWhiteSpace(rawDate) ? null : rawDate;
             ReleaseNotesBox.Text = string.IsNullOrWhiteSpace(plan.Manifest.Notes)
                 ? "Este Release no incluye notas adicionales."
                 : plan.Manifest.Notes;
@@ -358,6 +463,7 @@ public partial class MainWindow : Window
                 UpdateProgressBar.IsIndeterminate = false;
                 UpdateProgressBar.Value = 0;
                 ProgressPercentText.Text = "0%";
+                ProgressPercentText.Foreground = BrushFromHex("#38BDF8");
                 ProgressStatusText.Text =
                     $"Se encontraron {plan.FilesToUpdate.Count} archivo(s) nuevos o modificados ({FormatHelper.FormatBytes(displayBytes)}).";
                 ProgressDetailText.Text = plan.HasValidFullPackage && plan.FilesToUpdate.Count >= _config.FullPackageThresholdFiles
@@ -380,6 +486,7 @@ public partial class MainWindow : Window
                 UpdateProgressBar.IsIndeterminate = false;
                 UpdateProgressBar.Value = 100;
                 ProgressPercentText.Text = "100%";
+                ProgressPercentText.Foreground = BrushFromHex("#22C55E");
                 ProgressStatusText.Text = $"Tu juego está actualizado ({plan.Manifest.Version}).";
                 ProgressDetailText.Text =
                     $"{plan.UpToDateCount} archivo(s) verificados por SHA-256 · {plan.SkippedExcludedCount} protegido(s).";
@@ -403,6 +510,7 @@ public partial class MainWindow : Window
             UpdateProgressBar.IsIndeterminate = false;
             UpdateProgressBar.Value = 0;
             ProgressPercentText.Text = "—";
+            ProgressPercentText.Foreground = BrushFromHex("#93A8C6");
             ProgressStatusText.Text = offlinePlayable
                 ? "No se pudo comprobar actualizaciones. Puedes jugar sin conexión."
                 : "No se pudo comprobar actualizaciones.";
@@ -446,6 +554,7 @@ public partial class MainWindow : Window
             UpdateProgressBar.IsIndeterminate = false;
             UpdateProgressBar.Value = 100;
             ProgressPercentText.Text = "100%";
+            ProgressPercentText.Foreground = BrushFromHex("#22C55E");
             ProgressStatusText.Text = $"Actualización completada a la versión {plan.Manifest.Version}.";
             ProgressDetailText.Text = "Partidas guardadas (.rxdata) y configuraciones locales intactas.";
             ProgressStatsText.Text = string.Empty;
@@ -536,10 +645,12 @@ public partial class MainWindow : Window
             var pct = report.Percentage;
             UpdateProgressBar.Value = pct;
             ProgressPercentText.Text = $"{pct:0.#}%";
+            ProgressPercentText.Foreground = BrushFromHex(pct >= 100.0 ? "#22C55E" : "#38BDF8");
         }
         else
         {
             ProgressPercentText.Text = "—";
+            ProgressPercentText.Foreground = BrushFromHex("#93A8C6");
         }
 
         if (!string.IsNullOrWhiteSpace(report.CurrentFile))
@@ -559,6 +670,66 @@ public partial class MainWindow : Window
         };
     }
 
+    private async void UpdateLauncherButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _pendingLauncherUpdate is null)
+        {
+            return;
+        }
+
+        var update = _pendingLauncherUpdate;
+        HideError();
+        BeginOperation($"Descargando launcher v{update.Package.Version}...", isIndeterminate: false);
+        UpdateLauncherButton.IsEnabled = false;
+        SetBadge("Actualizando launcher...", "#38BDF8", "#0F2436", "#1D4D73");
+
+        _activeCts = new CancellationTokenSource();
+        var progress = new Progress<UpdateProgress>(OnProgressReported);
+
+        try
+        {
+            await _launcherUpdateService.DownloadAndLaunchUpdaterAsync(update, progress, _activeCts.Token);
+            ProgressStatusText.Text = "Reiniciando para aplicar la actualización del launcher...";
+            Application.Current.Shutdown();
+        }
+        catch (OperationCanceledException)
+        {
+            SetBadge("Cancelado", "#F59E0B", "#2B2110", "#78350F");
+            ProgressStatusText.Text = "Actualización del launcher cancelada.";
+            EndOperation();
+            UpdateLauncherButton.IsEnabled = true;
+        }
+        catch (Exception ex)
+        {
+            LauncherLogger.Error("Error al actualizar el launcher", ex);
+            SetBadge("Error", "#F87171", "#2A1219", "#7F1D1D");
+            ShowError(
+                $"No se pudo actualizar el launcher: {ex.Message}",
+                $"Revisa '{_config.LogFileName}' para más detalle.");
+            EndOperation();
+            UpdateLauncherButton.IsEnabled = true;
+        }
+    }
+
+    private void RefreshLauncherUpdateBanner()
+    {
+        if (_pendingLauncherUpdate is null)
+        {
+            LauncherUpdateBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var pkg = _pendingLauncherUpdate.Package;
+        var sizeLabel = pkg.Size > 0 ? $" · {FormatHelper.FormatBytes(pkg.Size)}" : string.Empty;
+        LauncherUpdateTitleText.Text =
+            $"Nueva versión del launcher disponible: v{pkg.Version}{sizeLabel} (actual: v{_pendingLauncherUpdate.CurrentVersion})";
+        LauncherUpdateDetailText.Text = string.IsNullOrWhiteSpace(pkg.Notes)
+            ? "Se actualizará únicamente el launcher sin volver a descargar el juego."
+            : pkg.Notes;
+        UpdateLauncherButton.IsEnabled = !_isBusy;
+        LauncherUpdateBanner.Visibility = Visibility.Visible;
+    }
+
     private void BeginOperation(string statusText, bool isIndeterminate)
     {
         _isBusy = true;
@@ -568,6 +739,7 @@ public partial class MainWindow : Window
         CheckButton.IsEnabled = true;
         PrimaryActionButton.IsEnabled = false;
         RetryButton.IsEnabled = false;
+        UpdateLauncherButton.IsEnabled = false;
     }
 
     private void EndOperation()
@@ -578,6 +750,7 @@ public partial class MainWindow : Window
         CheckButton.Content = "Buscar actualizaciones";
         CheckButton.IsEnabled = true;
         RetryButton.IsEnabled = true;
+        UpdateLauncherButton.IsEnabled = _pendingLauncherUpdate is not null;
         RefreshPrimaryButton();
     }
 
@@ -626,6 +799,21 @@ public partial class MainWindow : Window
     private void HideError()
     {
         ErrorBanner.Visibility = Visibility.Collapsed;
+    }
+
+    private static string FormatReleaseDateForDisplay(string? rawDate)
+    {
+        if (string.IsNullOrWhiteSpace(rawDate))
+        {
+            return string.Empty;
+        }
+
+        if (DateTimeOffset.TryParse(rawDate, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var dto))
+        {
+            return dto.ToLocalTime().ToString("dd MMM yyyy · HH:mm", CultureInfo.GetCultureInfo("es-ES"));
+        }
+
+        return rawDate;
     }
 
     private static SolidColorBrush BrushFromHex(string hex) =>

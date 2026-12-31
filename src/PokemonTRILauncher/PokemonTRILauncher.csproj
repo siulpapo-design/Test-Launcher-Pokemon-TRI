@@ -8,16 +8,21 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>PokemonTRILauncher</AssemblyName>
     <RootNamespace>PokemonTRILauncher</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Product>Pokémon TRI Launcher</Product>
     <Company>Pokémon TRI Team</Company>
     <Description>Launcher independiente con actualizaciones incrementales SHA-256 para RPG Maker XP.</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\ICON.ico</ApplicationIcon>
 
     <!-- Single-file portable defaults (overridable via dotnet publish flags) -->
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\ICON.ico" Link="ICON.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Update="launcher.config.json">

@@ -1,0 +1,157 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ================================================================
+         Paleta base — Pokédex Táctica Oscura (sin blanco quemado)
+         ================================================================ -->
+    <Color x:Key="ColorBgDeep">#0B101B</Color>
+    <Color x:Key="ColorBgMid">#0E1526</Color>
+    <Color x:Key="ColorBgElevated">#111A2E</Color>
+    <Color x:Key="ColorSurface">#CC101829</Color>
+    <Color x:Key="ColorCard">#D8142036</Color>
+    <Color x:Key="ColorCardHover">#E0182742</Color>
+
+    <SolidColorBrush x:Key="BgPrimary" Color="#0B101B" />
+    <SolidColorBrush x:Key="BgSurface" Color="#CC101829" />
+    <SolidColorBrush x:Key="BgCard" Color="#D8142036" />
+    <SolidColorBrush x:Key="BgCardAlt" Color="#C2111C30" />
+    <SolidColorBrush x:Key="BgTitleBar" Color="#E6090E18" />
+
+    <!-- Bordes finos translúcidos -->
+    <SolidColorBrush x:Key="BorderSubtle" Color="#267AA2D6" />
+    <SolidColorBrush x:Key="BorderStrong" Color="#448AB4E8" />
+    <SolidColorBrush x:Key="BorderLight" Color="#1EFFFFFF" />
+
+    <!-- Tipografía (sin #FFFFFF puro quemado) -->
+    <SolidColorBrush x:Key="TextPrimary" Color="#E6EDF7" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#93A8C6" />
+    <SolidColorBrush x:Key="TextMuted" Color="#667D9E" />
+    <SolidColorBrush x:Key="TextButtonLight" Color="#F2F6FC" />
+
+    <!-- Acentos Pokédex / Pikachu -->
+    <SolidColorBrush x:Key="AccentRed" Color="#E11D48" />
+    <SolidColorBrush x:Key="AccentRedHover" Color="#F43F5E" />
+    <SolidColorBrush x:Key="AccentRedPressed" Color="#BE123C" />
+    <SolidColorBrush x:Key="AccentEmerald" Color="#22C55E" />
+    <SolidColorBrush x:Key="AccentEmeraldHover" Color="#34D399" />
+    <SolidColorBrush x:Key="AccentEmeraldPressed" Color="#16A34A" />
+    <SolidColorBrush x:Key="AccentAmber" Color="#F59E0B" />
+    <SolidColorBrush x:Key="AccentBlue" Color="#38BDF8" />
+    <SolidColorBrush x:Key="AccentElectric" Color="#FACC15" />
+
+    <!-- Fondo principal con degradado táctico #0B101B -> #111A2E -->
+    <LinearGradientBrush x:Key="WindowBackgroundBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#0B101B" Offset="0.0" />
+        <GradientStop Color="#0E1526" Offset="0.52" />
+        <GradientStop Color="#111A2E" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Brillo radial sutil en esquinas (atmósfera Pokédex / PC oscura) -->
+    <RadialGradientBrush x:Key="CornerGlowTopLeft" Center="0.12,0.08" RadiusX="0.55" RadiusY="0.55">
+        <GradientStop Color="#22E11D48" Offset="0.0" />
+        <GradientStop Color="#08E11D48" Offset="0.5" />
+        <GradientStop Color="#00000000" Offset="1.0" />
+    </RadialGradientBrush>
+
+    <RadialGradientBrush x:Key="CornerGlowTopRight" Center="0.88,0.12" RadiusX="0.52" RadiusY="0.52">
+        <GradientStop Color="#1F38BDF8" Offset="0.0" />
+        <GradientStop Color="#0838BDF8" Offset="0.5" />
+        <GradientStop Color="#00000000" Offset="1.0" />
+    </RadialGradientBrush>
+
+    <RadialGradientBrush x:Key="CornerGlowElectric" Center="0.15,0.15" RadiusX="0.32" RadiusY="0.28">
+        <GradientStop Color="#18FACC15" Offset="0.0" />
+        <GradientStop Color="#00000000" Offset="1.0" />
+    </RadialGradientBrush>
+
+    <!-- Viñeta perimetral para no restar contraste -->
+    <RadialGradientBrush x:Key="WindowVignetteBrush" Center="0.5,0.48" RadiusX="0.72" RadiusY="0.72">
+        <GradientStop Color="#00060A12" Offset="0.45" />
+        <GradientStop Color="#66060A12" Offset="1.0" />
+    </RadialGradientBrush>
+
+    <!-- Franja superior fina: rojo (#E11D48) -> guiño eléctrico (#FACC15) -> cian (#38BDF8) -->
+    <LinearGradientBrush x:Key="PokedexAccentStripeBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#E11D48" Offset="0.0" />
+        <GradientStop Color="#F43F5E" Offset="0.28" />
+        <GradientStop Color="#FACC15" Offset="0.50" />
+        <GradientStop Color="#38BDF8" Offset="0.76" />
+        <GradientStop Color="#0EA5E9" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Medallón circular del icono -->
+    <RadialGradientBrush x:Key="IconMedallionBgBrush" Center="0.5,0.35" RadiusX="0.65" RadiusY="0.65">
+        <GradientStop Color="#22304D" Offset="0.0" />
+        <GradientStop Color="#101829" Offset="0.7" />
+        <GradientStop Color="#090E18" Offset="1.0" />
+    </RadialGradientBrush>
+
+    <LinearGradientBrush x:Key="IconMedallionBorderBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#AAFACC15" Offset="0.0" />
+        <GradientStop Color="#8838BDF8" Offset="0.55" />
+        <GradientStop Color="#AAE11D48" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Botón protagonista "Jugar" / "Actualizar" -->
+    <LinearGradientBrush x:Key="PlayButtonBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F43F5E" Offset="0.0" />
+        <GradientStop Color="#E11D48" Offset="0.55" />
+        <GradientStop Color="#BE123C" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="PlayButtonHoverBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#FB7185" Offset="0.0" />
+        <GradientStop Color="#F43F5E" Offset="0.5" />
+        <GradientStop Color="#E11D48" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="PlayButtonPressedBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#BE123C" Offset="0.0" />
+        <GradientStop Color="#9F1239" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Botón "Iniciar servidor" (verde esmeralda / barra HP) -->
+    <LinearGradientBrush x:Key="ServerStartBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#22C55E" Offset="0.0" />
+        <GradientStop Color="#16A34A" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="ServerStartHoverBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#4ADE80" Offset="0.0" />
+        <GradientStop Color="#22C55E" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="ServerStartPressedBrush" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#15803D" Offset="0.0" />
+        <GradientStop Color="#166534" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Barra de progreso táctica -->
+    <LinearGradientBrush x:Key="ProgressCompleteBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#10B981" Offset="0.0" />
+        <GradientStop Color="#22C55E" Offset="0.55" />
+        <GradientStop Color="#38BDF8" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="ProgressActiveBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#E11D48" Offset="0.0" />
+        <GradientStop Color="#FACC15" Offset="0.52" />
+        <GradientStop Color="#38BDF8" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <!-- Tarjetas y divisores -->
+    <LinearGradientBrush x:Key="CardSurfaceBrush" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#DE162238" Offset="0.0" />
+        <GradientStop Color="#D410192B" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="CardTopHighlightBrush" StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#00FFFFFF" Offset="0.0" />
+        <GradientStop Color="#2AFFFFFF" Offset="0.5" />
+        <GradientStop Color="#00FFFFFF" Offset="1.0" />
+    </LinearGradientBrush>
+
+    <SolidColorBrush x:Key="ErrorBannerBgBrush" Color="#DF28121B" />
+    <SolidColorBrush x:Key="ErrorBannerBorderBrush" Color="#99E11D48" />
+
+</ResourceDictionary>

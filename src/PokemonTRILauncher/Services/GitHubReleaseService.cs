@@ -199,6 +199,20 @@ public sealed class GitHubReleaseService : IDisposable
                 });
             }
 
+            if (manifest.Launcher is { AssetName: { Length: > 0 } launcherAsset })
+            {
+                var launcherUrl = !string.IsNullOrWhiteSpace(manifest.Launcher.Url)
+                    ? manifest.Launcher.Url
+                    : $"https://github.com/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/latest/download/{Uri.EscapeDataString(launcherAsset)}";
+
+                syntheticRelease.Assets.Add(new GitHubReleaseAsset
+                {
+                    Name = launcherAsset,
+                    Size = manifest.Launcher.Size,
+                    BrowserDownloadUrl = launcherUrl
+                });
+            }
+
             return new ReleaseFetchResult(syntheticRelease, manifest);
         }
         catch (LauncherNetworkException)
@@ -290,6 +304,37 @@ public sealed class GitHubReleaseService : IDisposable
                 "Revisa la generación de manifest.json antes de publicar el Release.",
                 ex);
         }
+    }
+
+    public string? ResolveLauncherPackageUrl(GameManifest manifest, GitHubReleaseInfo release)
+    {
+        var pkg = manifest.Launcher;
+        if (pkg is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.AssetName))
+        {
+            var matched = release.Assets.FirstOrDefault(a =>
+                a.Name.Equals(pkg.AssetName, StringComparison.OrdinalIgnoreCase));
+            if (matched is not null && !string.IsNullOrWhiteSpace(matched.BrowserDownloadUrl))
+            {
+                return matched.BrowserDownloadUrl;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.Url))
+        {
+            return pkg.Url.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(pkg.AssetName) && !string.IsNullOrWhiteSpace(release.TagName))
+        {
+            return $"https://github.com/{Uri.EscapeDataString(_config.GithubOwner)}/{Uri.EscapeDataString(_config.GithubRepo)}/releases/download/{Uri.EscapeDataString(release.TagName)}/{Uri.EscapeDataString(pkg.AssetName)}";
+        }
+
+        return null;
     }
 
     public string? ResolveFullPackageUrl(GameManifest manifest, GitHubReleaseInfo release)

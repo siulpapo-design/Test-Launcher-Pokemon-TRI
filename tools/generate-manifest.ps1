@@ -49,6 +49,14 @@ param(
 
     [string]$PackageUrlPrefix = "",
 
+    [string]$LauncherExePath = "",
+
+    [string]$LauncherVersion = "",
+
+    [string]$LauncherUrlPrefix = "",
+
+    [string]$LauncherNotes = "",
+
     [string]$SyncGameBuildDir = "",
 
     [ValidateSet("None", "FlattenDoubleUnderscore", "Sha256Prefix")]
@@ -349,6 +357,36 @@ if ($CreatePackageZip) {
     Write-Host "  Paquete ZIP creado: $pkgAssetName ($pkgMb MB, SHA-256=$pkgSha256)" -ForegroundColor Green
 }
 
+# Metadatos opcionales del launcher para auto-actualización sin reinstalar el juego
+$launcherObj = $null
+if (-not [string]::IsNullOrWhiteSpace($LauncherExePath)) {
+    if (-not (Test-Path -LiteralPath $LauncherExePath -PathType Leaf)) {
+        throw "No se encontró el ejecutable del launcher en: $LauncherExePath"
+    }
+    $launcherInfo = Get-Item -LiteralPath (Resolve-Path -LiteralPath $LauncherExePath).Path
+    $launcherSha = Get-FileSha256Hex -FilePath $launcherInfo.FullName
+    $resolvedLauncherVer = if ([string]::IsNullOrWhiteSpace($LauncherVersion)) { $Version.TrimStart('v', 'V') } else { $LauncherVersion.Trim().TrimStart('v', 'V') }
+    $launcherAssetName = $launcherInfo.Name
+
+    $launcherObj = [ordered]@{
+        version   = $resolvedLauncherVer
+        assetName = $launcherAssetName
+        sha256    = $launcherSha
+        size      = [long]$launcherInfo.Length
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LauncherUrlPrefix)) {
+        $launcherObj["url"] = $LauncherUrlPrefix.Trim().TrimEnd('/') + "/" + $launcherAssetName
+    } elseif (-not [string]::IsNullOrWhiteSpace($PackageUrlPrefix)) {
+        $launcherObj["url"] = $PackageUrlPrefix.Trim().TrimEnd('/') + "/" + $launcherAssetName
+    }
+    if (-not [string]::IsNullOrWhiteSpace($LauncherNotes)) {
+        $launcherObj["notes"] = $LauncherNotes
+    }
+
+    $launcherMb = [math]::Round($launcherInfo.Length / 1MB, 2)
+    Write-Host "  Launcher incluido: $launcherAssetName v$resolvedLauncherVer ($launcherMb MB, SHA-256=$launcherSha)" -ForegroundColor Cyan
+}
+
 $manifest = [ordered]@{
     schemaVersion    = 1
     game             = $GameName
@@ -364,6 +402,9 @@ if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) {
 }
 if ($null -ne $fullPackageObj) {
     $manifest["fullPackage"] = $fullPackageObj
+}
+if ($null -ne $launcherObj) {
+    $manifest["launcher"] = $launcherObj
 }
 $manifest["files"] = $sortedEntries
 

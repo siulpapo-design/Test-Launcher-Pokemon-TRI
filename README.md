@@ -108,7 +108,35 @@ Por defecto, tanto el launcher como `generate-manifest.ps1`:
 
 ---
 
-## 4. Generación de `manifest.json` (sin Python)
+## 4. Publicar actualizaciones (juego y/o launcher) en un solo comando
+
+Usa `tools/prepare-release.ps1` para **cada actualización futura** (juego, launcher o ambos). Lee `C:\PokemonTRI\Essentials FRLG` en **modo solo lectura**, compila el `.exe` con `ICON.ico`, sincroniza solo archivos cambiados a `GameBuild/` y genera `dist/manifest.json` con SHA-256 **tanto del juego como del launcher** (auto-actualización integrada):
+
+```powershell
+# Actualización completa (juego + launcher + paquete ZIP rápido):
+powershell -ExecutionPolicy Bypass -File .\tools\prepare-release.ps1 `
+    -Version "v1.2.0" `
+    -LauncherVersion "1.2.0" `
+    -CreatePackageZip `
+    -Notes "Resumen de cambios del parche."
+
+# Solo actualización del launcher (sin tocar archivos de GameBuild):
+powershell -ExecutionPolicy Bypass -File .\tools\prepare-release.ps1 `
+    -Version "v1.2.0" `
+    -LauncherVersion "1.2.0" `
+    -SkipGameSync `
+    -Notes "Mejoras en el launcher."
+```
+
+Luego:
+1. En **GitHub Desktop**: haz **Commit & Push** a `main` (`GameBuild/` y código fuente).
+2. En **GitHub Releases**: sube `dist/manifest.json`, `dist/PokemonTRILauncher.exe`, `dist/PokemonTRILauncher-win-x64.zip` (y `dist/PokemonTRI-<version>.zip` si usaste `-CreatePackageZip`).
+
+> Los jugadores con launcher v1.1.0 o superior recibirán un banner **Actualizar launcher** y se actualizarán automáticamente en segundos sin volver a descargar el juego ni perder sus partidas.
+
+---
+
+## 5. Generación manual de `manifest.json` (sin Python)
 
 ### Opción A: Script local en PowerShell (`tools/generate-manifest.ps1`)
 
