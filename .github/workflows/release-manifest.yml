@@ -23,13 +23,15 @@ on:
         default: false
         type: boolean
       upload_to_release:
-        description: "Subir manifest.json automáticamente al Release de GitHub con ese tag"
+        description: "Subir manifest.json automáticamente al Release de GitHub con ese tag (solo usar si GameBuild/ del repo está actualizado)"
         required: false
         default: false
         type: boolean
-  push:
-    tags:
-      - "v*"
+  # Desactivado el trigger automático por tag 'v*' porque sobrescribía
+  # el manifest.json incremental subido manualmente desde crear_parche.bat
+  # con los hashes antiguos de GameBuild/ (v1.1.0) y fullPackage=null.
+  # Para regenerar manualmente un manifiesto completo desde el repo, usa
+  # la pestaña Actions -> "Generar manifest.json del Release" -> Run workflow.
 
 permissions:
   contents: write

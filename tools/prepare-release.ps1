@@ -96,13 +96,22 @@ if (-not $SkipLauncherBuild) {
         throw "Falló dotnet publish (código $LASTEXITCODE)."
     }
 
-    # Copiar ServidorPokemonTRI.exe (solo lectura desde la carpeta del juego) si aún no existe en publish/
+    # Copiar/actualizar ServidorPokemonTRI.exe (solo lectura desde la carpeta del juego)
     $serverSrc = Join-Path $GameDir "Servidor\ServidorPokemonTRI.exe"
     $serverDstDir = Join-Path $publishDir "Servidor"
     $serverDst = Join-Path $serverDstDir "ServidorPokemonTRI.exe"
-    if ((Test-Path -LiteralPath $serverSrc -PathType Leaf) -and -not (Test-Path -LiteralPath $serverDst -PathType Leaf)) {
+    if (Test-Path -LiteralPath $serverSrc -PathType Leaf) {
         New-Item -ItemType Directory -Path $serverDstDir -Force | Out-Null
-        Copy-Item -LiteralPath $serverSrc -Destination $serverDst -Force
+        $needServerCopy = -not (Test-Path -LiteralPath $serverDst -PathType Leaf)
+        if (-not $needServerCopy) {
+            $srcHash = (Get-FileHash -LiteralPath $serverSrc -Algorithm SHA256).Hash
+            $dstHash = (Get-FileHash -LiteralPath $serverDst -Algorithm SHA256).Hash
+            $needServerCopy = ($srcHash -ne $dstHash)
+        }
+        if ($needServerCopy) {
+            Copy-Item -LiteralPath $serverSrc -Destination $serverDst -Force
+            Write-Host "  [OK] ServidorPokemonTRI.exe actualizado en publish/win-x64/Servidor/." -ForegroundColor Green
+        }
     }
 } else {
     Write-Host "`n[1/4] Omitiendo compilación del launcher (-SkipLauncherBuild)." -ForegroundColor Yellow
